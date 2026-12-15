@@ -101,7 +101,7 @@ object SaveScanner {
         strategy: ChannelSearchStrategy = access.searchStrategy(packageName)): SaveSnapshot {
         val root = SaveLayout.root(packageName, user)
         access.stop(packageName, user)
-        require(access.exists(root)) { "未找到所选版本的数据，请切换游戏版本，或扫描全部游戏版本后再读取。" }
+        require(access.exists(root)) { "当前访问通道未找到游戏数据目录（$packageName，Android 用户 $user），尚未扫描存档文件。" }
         fun files(source: SaveSource): List<String> {
             val query = strategy.source(source)
             val candidates = access.list(root, source)

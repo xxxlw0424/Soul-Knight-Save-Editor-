@@ -29,7 +29,7 @@ class NativeRootCommandExecutorTest {
         val ordinaryReply: (RootCommandRequest) -> RootCommandResult = { probe -> when {
             probe.command == "id" -> ok("uid=0(root) gid=0(root)")
             probe.stage == "普通 su 挂载视图目录检查" -> absent("/data/user/10/${probe.packageName}")
-            probe.stage == "识别 Magisk su" -> ok("30.7-custom:MAGISKSU\n")
+            probe.stage == "识别 su 实现" -> ok("30.7-custom:MAGISKSU\n")
             else -> ok("ordinary")
         } },
         val masterReply: (RootCommandRequest) -> RootCommandResult = { probe -> when {
@@ -54,6 +54,25 @@ class NativeRootCommandExecutorTest {
         }
     }
 
+    @Test fun kernelSuRequiresVerifiedGlobalDirectory() {
+        for (visible in listOf(true, false)) {
+            val fixture = Fixture(ordinaryReply = { r -> when {
+                r.command == "id" -> ok("uid=0(root) gid=0(root)")
+                r.stage == "普通 su 挂载视图目录检查" -> absent()
+                r.stage == "识别 su 实现" -> ok("3.0.0:KernelSU\n")
+                else -> ok("ordinary")
+            } }, masterReply = { r -> when {
+                r.command == "id" -> ok("uid=0(root) gid=0(root)")
+                r.stage == "KernelSU 全局挂载视图目录检查" -> if (visible) ok("directory") else absent()
+                r.command.startsWith("readlink") -> ok(root)
+                else -> ok("master")
+            } })
+            fixture.identity()
+            assertEquals(if (visible) "master" else "ordinary", fixture.executor.execute(request()).mergedOutput)
+            assertEquals(visible, fixture.executor.diagnosticSuffix.contains("KernelSU"))
+            assertEquals(1, fixture.candidates.size)
+        }
+    }
     @Test fun readableOrdinarySuNeverAsksForMagiskAndReusesVerifiedIdentity() {
         val fixture = Fixture(ordinaryReply = { probe -> when {
             probe.command == "id" -> ok("uid=0(root) gid=0(root)")
@@ -64,7 +83,7 @@ class NativeRootCommandExecutorTest {
         repeat(2) { assertEquals("ordinary", fixture.executor.execute(request()).mergedOutput) }
         assertEquals(1, fixture.ordinary.calls.count { it.command == "id" })
         assertEquals(1, fixture.ordinary.calls.count { it.stage == "普通 su 挂载视图目录检查" })
-        assertTrue(fixture.ordinary.calls.none { it.stage == "识别 Magisk su" })
+        assertTrue(fixture.ordinary.calls.none { it.stage == "识别 su 实现" })
         assertEquals(listOf(listOf(su)), fixture.shells)
         assertEquals("", fixture.executor.diagnosticSuffix)
     }
@@ -77,7 +96,7 @@ class NativeRootCommandExecutorTest {
         assertEquals("master", fixture.executor.execute(request("读取存档内容", sensitive = true)).mergedOutput)
         assertEquals("master", fixture.executor.execute(request("事务文件替换", writing = true)).mergedOutput)
         assertEquals(ordinaryCount, fixture.ordinary.calls.size)
-        assertEquals("'$su' -v", fixture.ordinary.calls.single { it.stage == "识别 Magisk su" }.command)
+        assertEquals("'$su' -v", fixture.ordinary.calls.single { it.stage == "识别 su 实现" }.command)
         assertEquals(1, fixture.candidates.size)
         assertEquals(1, fixture.candidates.single().calls.count { it.command == "id" })
         assertTrue(fixture.executor.diagnosticSuffix.contains("Magisk 全局挂载视图"))
@@ -100,19 +119,19 @@ class NativeRootCommandExecutorTest {
             fixture.identity()
             assertEquals("ordinary", fixture.executor.execute(request()).mergedOutput)
             assertTrue(fixture.candidates.isEmpty())
-            assertTrue(fixture.ordinary.calls.none { it.stage == "识别 Magisk su" })
+            assertTrue(fixture.ordinary.calls.none { it.stage == "识别 su 实现" })
         }
     }
 
-    @Test fun onlyKnownMagiskSuVersionFormatsEnableGlobalParameter() {
+    @Test fun onlyKnownSuVersionFormatsEnableGlobalParameter() {
         for (version in listOf("30.7-custom:MAGISKSU", "27.0:MAGISKSU", "47cc532d-alpha:MAGISKSU",
             "30.7-custom:MAGISKSU\nextra",
             "47cg532d-alpha:MAGISKSU", "Magisk", "MAGISK:R", "2.82:SUPERSU",
-            "unknown:MAGISKSU", "", "\n:MAGISKSU")) {
+            "3.0.0:KernelSU extra", "unknown:MAGISKSU", "", "\n:MAGISKSU")) {
             val fixture = Fixture(ordinaryReply = { command -> when {
                 command.command == "id" -> ok("uid=0(root) gid=0(root)")
                 command.stage == "普通 su 挂载视图目录检查" -> absent()
-                command.stage == "识别 Magisk su" -> ok(version)
+                command.stage == "识别 su 实现" -> ok(version)
                 else -> ok("ordinary")
             } })
             fixture.identity()
@@ -128,7 +147,7 @@ class NativeRootCommandExecutorTest {
         fixture.identity("uid=2000(shell) gid=2000(shell) groups=0(root)")
         fixture.executor.execute(request())
         assertTrue(fixture.candidates.isEmpty())
-        assertTrue(fixture.ordinary.calls.none { it.stage == "识别 Magisk su" || it.stage == "普通 su 挂载视图目录检查" })
+        assertTrue(fixture.ordinary.calls.none { it.stage == "识别 su 实现" || it.stage == "普通 su 挂载视图目录检查" })
     }
 
     @Test fun timeoutOrUnknownRootIoNeverStartsAGlobalShell() {
@@ -165,7 +184,7 @@ class NativeRootCommandExecutorTest {
         }
         assertEquals("ordinary", unresolved.execute(request()).mergedOutput)
         assertEquals(listOf(listOf("su")), shells)
-        assertTrue(calls.none { it.stage == "识别 Magisk su" })
+        assertTrue(calls.none { it.stage == "识别 su 实现" })
     }
 
     @Test fun nonexistentGlobalTargetClosesCandidateAndKeepsOrdinaryResult() {
@@ -258,7 +277,7 @@ class NativeRootCommandExecutorTest {
         assertEquals("", fixture.executor.diagnosticSuffix)
         fixture.identity()
         fixture.executor.execute(request())
-        assertEquals(2, fixture.ordinary.calls.count { it.stage == "识别 Magisk su" })
+        assertEquals(2, fixture.ordinary.calls.count { it.stage == "识别 su 实现" })
         assertEquals(3, fixture.candidates.size)
     }
 
@@ -275,7 +294,7 @@ class NativeRootCommandExecutorTest {
         assertEquals("uid=0 gid=0", storage.latestDiagnostic!!.identity)
         assertTrue(storage.latestDiagnostic!!.stage.contains("旧版 stat 不支持 -L"))
         assertTrue(fixture.candidates.isEmpty())
-        assertTrue(fixture.ordinary.calls.none { it.stage == "识别 Magisk su" })
+        assertTrue(fixture.ordinary.calls.none { it.stage == "识别 su 实现" })
     }
 
     @Test fun rootStorageRetainsLegacyHashSelfTestWithoutTryingMountFallbackOrWriting() {
@@ -293,7 +312,7 @@ class NativeRootCommandExecutorTest {
             storage.replace(SaveFile(path, byteArrayOf(1), "10010:10010", "600", ""), byteArrayOf(2))
         }
         assertEquals(1, fixture.ordinary.calls.count { it.command.endsWith(" --self-test") })
-        assertTrue(fixture.ordinary.calls.none { it.writing || it.stage == "识别 Magisk su" })
+        assertTrue(fixture.ordinary.calls.none { it.writing || it.stage == "识别 su 实现" })
         assertTrue(fixture.candidates.isEmpty())
     }
 

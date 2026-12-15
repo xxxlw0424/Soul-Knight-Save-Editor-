@@ -70,7 +70,7 @@ abstract class BaseSaveAccess(final override val backend: AccessBackend) : SaveA
     final override fun freeSnapshot(packageName: String, user: Int): SaveSnapshot = reading {
         val root = SaveLayout.root(packageName, user)
         stop(packageName, user)
-        require(exists(root)) { "未找到所选版本的数据，请切换游戏版本，或扫描全部游戏版本后再读取。" }
+        require(exists(root)) { "当前访问通道未找到游戏数据目录（$packageName，Android 用户 $user），尚未扫描存档文件。" }
         val paths = backupPaths(packageName, user)
         require(paths.size <= 120) { ".data 文件数量超过当前支持范围" }
         var total = 0L

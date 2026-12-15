@@ -14,9 +14,9 @@ internal class NativeRootCommandExecutor(
     private var ordinaryUidZero = false
     private var pinned = false
     private var fallbackDisabled = false
-    private var magisk: Boolean? = null
+    private var provider: String? = null
     private val checkedRoots = mutableSetOf<String>()
-    val diagnosticSuffix: String get() = if (usingMaster) "（Magisk 全局挂载视图）" else ""
+    val diagnosticSuffix: String get() = if (usingMaster) "（$provider 全局挂载视图）" else ""
 
     @Synchronized override fun close() {
         ordinary.close()
@@ -25,7 +25,7 @@ internal class NativeRootCommandExecutor(
         ordinaryUidZero = false
         pinned = false
         fallbackDisabled = false
-        magisk = null
+        provider = null
         checkedRoots.clear()
     }
 
@@ -67,19 +67,25 @@ internal class NativeRootCommandExecutor(
                         // Unknown failures (including old stat's unsupported -L), denied access
                         // and non-directory operands stay on the existing ordinary-su path.
                         if (missing(visible, root) && suExecutable.startsWith('/')) {
-                            if (magisk == null) {
-                                val version = probe(ordinary, "${quote(suExecutable)} -v", "识别 Magisk su")
-                                magisk = version.exitCode == 0 && magiskVersion.matches(version.mergedOutput.trim())
-                                if (magisk != true) fallbackDisabled = true
+                            if (provider == null) {
+                                val version = probe(ordinary, "${quote(suExecutable)} -v", "识别 su 实现")
+                                val text = version.mergedOutput.trim()
+                                provider = when {
+                                    version.exitCode != 0 -> null
+                                    magiskVersion.matches(text) -> "Magisk"
+                                    text == "3.0.0:KernelSU" -> "KernelSU"
+                                    else -> null
+                                }
+                                if (provider == null) fallbackDisabled = true
                             }
-                            if (magisk == true) {
+                            if (provider != null) {
                                 val candidate = executorFactory(listOf(suExecutable, "--mount-master"))
                                 var accepted = false
                                 try {
-                                    if (uidZero(probe(candidate, "id", "Magisk 全局视图权限身份检查"))) {
-                                        val directory = probe(candidate, command, "Magisk 全局挂载视图目录检查")
+                                    if (uidZero(probe(candidate, "id", "$provider 全局视图权限身份检查"))) {
+                                        val directory = probe(candidate, command, "$provider 全局挂载视图目录检查")
                                         if (directory.exitCode == 0 && directory.mergedOutput.trim() == "directory") {
-                                            val actual = probe(candidate, "readlink -f ${quote(root)}", "Magisk 全局视图路径检查")
+                                            val actual = probe(candidate, "readlink -f ${quote(root)}", "$provider 全局视图路径检查")
                                             if (actual.exitCode == 0) {
                                                 require(sameRoot(root, actual.mergedOutput.trim())) { "全局挂载视图的目标目录指向范围外位置，已停止" }
                                                 master?.close()
